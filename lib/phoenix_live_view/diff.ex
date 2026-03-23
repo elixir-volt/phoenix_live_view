@@ -9,7 +9,8 @@ defmodule Phoenix.LiveView.Diff do
     Comprehension,
     Lifecycle,
     Rendered,
-    Utils
+    Utils,
+    VaporRendered
   }
 
   @components :c
@@ -21,6 +22,13 @@ defmodule Phoenix.LiveView.Diff do
   @title :t
   @template :p
   @stream :stream
+
+  # Vapor render mode keys
+  @vapor :v
+  @vapor_fingerprint :f
+  @vapor_schema :schema
+  @vapor_html :html
+  @vapor_patch :patch
 
   # We use this to track which components have been marked
   # for deletion. If the component is used after being marked,
@@ -49,6 +57,11 @@ defmodule Phoenix.LiveView.Diff do
   def to_iodata(map, component_mapper \\ fn _cid, content -> content end) do
     to_iodata(map, Map.get(map, @components, %{}), Map.get(map, @template), component_mapper)
     |> elem(0)
+  end
+
+  defp to_iodata(%{@vapor => %{@vapor_html => html}}, _components, _template, _mapper)
+       when is_binary(html) do
+    {html, %{}}
   end
 
   defp to_iodata(
@@ -570,6 +583,53 @@ defmodule Phoenix.LiveView.Diff do
 
       {diff, {fingerprint, keyed_prints}, pending, components, nil}
     end
+  end
+
+  # Vapor render mode: same fingerprint — incremental patch only
+  defp traverse(
+         %VaporRendered{fingerprint: fingerprint} = vapor,
+         {:vapor, fingerprint, _schema_version},
+         pending,
+         components,
+         template,
+         changed?
+       ) do
+    patch_payload = vapor.dynamic.(changed?)
+
+    diff =
+      if patch_payload == %{} do
+        %{}
+      else
+        %{@vapor => %{@vapor_fingerprint => fingerprint, @vapor_patch => encode_patch(patch_payload)}}
+      end
+
+    prints = {:vapor, fingerprint, 1}
+    {diff, prints, pending, components, template}
+  end
+
+  # Vapor render mode: new fingerprint — full schema + patch + initial HTML
+  defp traverse(
+         %VaporRendered{fingerprint: fingerprint, html: html, schema: schema} = vapor,
+         _,
+         pending,
+         components,
+         template,
+         _changed?
+       ) do
+    patch_payload = vapor.dynamic.(false)
+
+    diff = %{
+      @vapor => %{
+        @vapor_fingerprint => fingerprint,
+        @vapor_schema => schema,
+        @vapor_html => html,
+        @vapor_patch => encode_patch(patch_payload)
+      }
+    }
+
+    diff = if vapor.root, do: Map.put(diff, :r, 1), else: diff
+    prints = {:vapor, fingerprint, 1}
+    {diff, prints, pending, components, template}
   end
 
   defp traverse(nil, fingerprint_tree, pending, components, template, _changed?) do
@@ -1114,5 +1174,70 @@ defmodule Phoenix.LiveView.Diff do
 
   defp dump_component(socket, component, id, prints) do
     {component, id, socket.assigns, socket.private, prints}
+  end
+
+  # Vapor patch encoding
+
+  defp encode_patch(payload) when payload == %{}, do: %{}
+
+  defp encode_patch(payload) do
+    result = %{}
+
+    result =
+      case Map.get(payload, :slots) do
+        nil -> result
+        slots when slots == %{} -> result
+        slots -> Map.put(result, :slots, slots)
+      end
+
+    result =
+      case Map.get(payload, :branches) do
+        nil -> result
+        branches when branches == %{} -> result
+        branches -> Map.put(result, :branches, encode_branches(branches))
+      end
+
+    result =
+      case Map.get(payload, :lists) do
+        nil -> result
+        lists when lists == %{} -> result
+        lists -> Map.put(result, :lists, encode_lists(lists))
+      end
+
+    case Map.get(payload, :subtrees) do
+      nil -> result
+      subtrees when subtrees == %{} -> result
+      subtrees -> Map.put(result, :subtrees, encode_subtrees(subtrees))
+    end
+  end
+
+  defp encode_branches(branches) do
+    Map.new(branches, fn {id, %{active: active} = branch} ->
+      encoded = %{active: active}
+
+      encoded =
+        case Map.get(branch, :patch) do
+          nil -> encoded
+          patch when patch == %{} -> encoded
+          patch -> Map.put(encoded, :patch, encode_patch(patch))
+        end
+
+      {id, encoded}
+    end)
+  end
+
+  defp encode_lists(lists) do
+    Map.new(lists, fn {id, ops} ->
+      {id, Enum.map(ops, &encode_list_op/1)}
+    end)
+  end
+
+  defp encode_list_op({:insert, key, pos, patch}), do: ["insert", key, pos, encode_patch(patch)]
+  defp encode_list_op({:update, key, patch}), do: ["update", key, encode_patch(patch)]
+  defp encode_list_op({:move, key, pos}), do: ["move", key, pos]
+  defp encode_list_op({:remove, key}), do: ["remove", key]
+
+  defp encode_subtrees(subtrees) do
+    Map.new(subtrees, fn {id, patch} -> {id, encode_patch(patch)} end)
   end
 end

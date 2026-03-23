@@ -120,3 +120,10 @@ export const REPLY = "r";
 export const TITLE = "t";
 export const TEMPLATES = "p";
 export const STREAM = "stream";
+
+// Vapor render mode
+export const VAPOR = "v";
+export const VAPOR_FINGERPRINT = "f";
+export const VAPOR_SCHEMA = "schema";
+export const VAPOR_HTML = "html";
+export const VAPOR_PATCH = "patch";

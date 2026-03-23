@@ -58,10 +58,12 @@ import Browser from "./browser";
 import DOM from "./dom";
 import ElementRef from "./element_ref";
 import DOMPatch from "./dom_patch";
+import VaporPatch from "./vapor_patch";
 import LiveUploader from "./live_uploader";
 import Rendered from "./rendered";
 import { ViewHook } from "./view_hook";
 import JS from "./js";
+import { VAPOR } from "./constants";
 
 import morphdom from "morphdom";
 
@@ -810,6 +812,16 @@ export default class View {
         this.pendingDiffs.push({ diff, events });
       }
       return false;
+    }
+
+    // Vapor render mode: bypass toString + morphdom entirely
+    if (diff && diff[VAPOR]) {
+      const vaporPatch = new VaporPatch(this, this.el, diff[VAPOR]);
+      if (vaporPatch.perform()) {
+        this.liveSocket.dispatchEvents(events);
+        return true;
+      }
+      // Vapor patch failed — fall through to stock path
     }
 
     this.rendered.mergeDiff(diff);

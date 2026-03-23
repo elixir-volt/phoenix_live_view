@@ -124,6 +124,7 @@ defmodule Phoenix.LiveView.Renderer do
   end
 
   defp check_rendered!(%Rendered{} = rendered, _view), do: rendered
+  defp check_rendered!(%Phoenix.LiveView.VaporRendered{} = rendered, _view), do: rendered
 
   defp check_rendered!(other, view) do
     raise RuntimeError, """
