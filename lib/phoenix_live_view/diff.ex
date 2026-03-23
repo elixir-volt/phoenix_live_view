@@ -181,6 +181,36 @@ defmodule Phoenix.LiveView.Diff do
     {maybe_put_cdiffs(diff, cdiffs), prints, components}
   end
 
+  # Vapor render mode — fingerprint changed, full re-render
+  def render(
+        socket,
+        %VaporRendered{fingerprint: actual},
+        {:vapor, expected, _},
+        {_, _, uuids}
+      )
+      when expected != actual do
+    render(socket, socket.assigns.__vapor_rendered__, new_fingerprints(), new_components(uuids))
+  end
+
+  # Vapor render mode
+  def render(socket, %VaporRendered{} = vapor, prints, components) do
+    {diff, prints, _pending, components, _template} =
+      traverse(vapor, prints, %{}, components, {%{}, %{}}, true)
+
+    diff =
+      case socket do
+        %Phoenix.LiveView.Socket{} ->
+          diff
+          |> maybe_put_title(socket)
+          |> maybe_put_events(socket)
+
+        _ ->
+          diff
+      end
+
+    {diff, prints, components}
+  end
+
   defp maybe_put_cdiffs(diff, cdiffs) when cdiffs == %{}, do: diff
   defp maybe_put_cdiffs(diff, cdiffs), do: Map.put(diff, @components, cdiffs)
 
